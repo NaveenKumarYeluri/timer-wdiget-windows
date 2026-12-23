@@ -8,22 +8,30 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Restore
         run: dotnet restore src/AuraTimer/AuraTimer.csproj
+
+      - name: Check package vulnerabilities
+        run: dotnet list src/AuraTimer/AuraTimer.csproj package --vulnerable --include-transitive
 
       - name: Publish (framework-dependent)
         run: dotnet publish src/AuraTimer/AuraTimer.csproj -c Release -r win-x64 --self-contained false -o artifacts/AuraTimer-win-x64-framework-dependent
@@ -43,15 +51,26 @@ jobs:
           name: AuraTimer-win-x64-self-contained
           path: artifacts/AuraTimer-win-x64-self-contained
 
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
       - name: Package release assets
-        if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         run: |
           Compress-Archive -Path artifacts/AuraTimer-win-x64-framework-dependent/* -DestinationPath artifacts/AuraTimer-win-x64-framework-dependent.zip -Force
           Compress-Archive -Path artifacts/AuraTimer-win-x64-self-contained/* -DestinationPath artifacts/AuraTimer-win-x64-self-contained.zip -Force
 
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
