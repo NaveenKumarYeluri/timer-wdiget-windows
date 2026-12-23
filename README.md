@@ -14,7 +14,7 @@
 
 ## Project structure
 
-- `src/AuraTimer/` – WPF (.NET 10) application source
+- `src/AuraTimer/` – WPF (.NET 11) application source
 - `src/AuraTimer/Assets/` – app icon and chime sound
 - `.github/workflows/build.yml` – GitHub Actions workflow to build and publish
 
@@ -22,7 +22,7 @@
 
 ### Prerequisites
 - Windows 10/11
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (includes Windows desktop support)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (includes Windows desktop support)
 
 ### Build & run
 ```powershell
@@ -33,7 +33,7 @@ dotnet run --project src/AuraTimer/AuraTimer.csproj
 ## Build with GitHub Actions
 
 This repo includes a workflow at `.github/workflows/build.yml` that builds and uploads **two** `win-x64` variants:
-1. **`AuraTimer-win-x64-framework-dependent`** (`--self-contained false`) – smaller download, requires the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) on the target machine.
+1. **`AuraTimer-win-x64-framework-dependent`** (`--self-contained false`) – smaller download, requires the [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0) on the target machine.
 2. **`AuraTimer-win-x64-self-contained`** (`--self-contained true`) – includes the runtime, no .NET installation required (larger download).
 
 To get the app:
@@ -46,8 +46,12 @@ To get the app:
 - **App name:** Aura Timer
 - **Icon:** included as `src/AuraTimer/Assets/app.ico` (with SVG/PNG sources in the same folder)
 
+## Contributing & AI Agents
+
+- See [AGENTS.md](AGENTS.md) for architecture notes, build/publish commands, and coding invariants.
+- See [SECURITY.md](SECURITY.md) for the security posture and vulnerability reporting process.
+
 ## Notes
 
 - Keep the app open while timers are running; closing the window stops active countdowns.
 - Toast notifications depend on Windows notification settings and environment support; the chime and in-app alert provide reliable completion feedback.
-- This was built locally without the .NET SDK available in the environment, so I couldn't compile it here—GitHub Actions (or a local machine with the .NET 8 SDK) should be used to verify/build. If restore/build surfaces any package or TFM issues, let me know and I can adjust.
