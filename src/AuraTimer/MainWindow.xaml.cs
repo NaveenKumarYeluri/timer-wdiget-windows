@@ -15,6 +15,10 @@ namespace AuraTimer;
 public partial class MainWindow : Window
 {
     private readonly List<TimerEntry> _timers = new();
+    private readonly DispatcherTimer _clockTimer;
+    private readonly DispatcherTimer _saveDebounceTimer;
+    private SoundPlayer? _chimePlayer;
+    private bool _chimeLoadAttempted;
     private AppSettings _settings = new();
     private bool _widgetMode;
     private string _baseTheme = "White";
@@ -22,11 +26,21 @@ public partial class MainWindow : Window
     private bool _quickEditMode;
     private bool _loaded;
     private bool _suppressSizeSave;
-    private int _ticksSinceSave;
+    private DateTimeOffset _lastPeriodicSaveUtc = DateTimeOffset.UtcNow;
 
     public MainWindow()
     {
         InitializeComponent();
+
+        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _clockTimer.Tick += (_, _) => OnClockTick();
+
+        _saveDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _saveDebounceTimer.Tick += (_, _) =>
+        {
+            _saveDebounceTimer.Stop();
+            SaveState();
+        };
 
         _settings = SettingsService.Load();
         _baseTheme = _settings.BaseTheme == "Black" ? "Black" : "White";
@@ -42,9 +56,17 @@ public partial class MainWindow : Window
             RestoreTimers();
             RenderQuickChips();
             _loaded = true;
+            SyncClockTimer();
         };
 
-        Closing += (_, _) => SaveState();
+        Closing += (_, _) =>
+        {
+            _clockTimer.Stop();
+            _saveDebounceTimer.Stop();
+            SaveState();
+            _chimePlayer?.Dispose();
+            _chimePlayer = null;
+        };
         SizeChanged += (_, _) => SaveWindowSize();
     }
 
@@ -141,7 +163,8 @@ public partial class MainWindow : Window
             _settings.FullWidth = Width;
             _settings.FullHeight = Height;
         }
-        SaveState();
+        _saveDebounceTimer.Stop();
+        _saveDebounceTimer.Start();
     }
 
     private void SaveState()
@@ -408,6 +431,7 @@ public partial class MainWindow : Window
         entry.Card = card;
         TimersPanel.Children.Insert(0, card);
         entry.Start();
+        SyncClockTimer();
         SaveState();
     }
 
@@ -473,46 +497,98 @@ public partial class MainWindow : Window
 
         startPause.Click += (_, _) =>
         {
-            if (entry.IsCompleted) { entry.Reset(); entry.Start(); UpdateCardState(entry); SaveState(); return; }
+            if (entry.IsCompleted) { entry.Reset(); entry.Start(); UpdateCardState(entry); SyncClockTimer(); SaveState(); return; }
             if (entry.IsRunning) entry.Pause(); else entry.Start();
             UpdateCardState(entry);
+            SyncClockTimer();
             SaveState();
         };
-        reset.Click += (_, _) => { entry.Reset(); UpdateCardState(entry); SaveState(); };
+        reset.Click += (_, _) => { entry.Reset(); UpdateCardState(entry); SyncClockTimer(); SaveState(); };
         remove.Click += (_, _) =>
         {
             entry.Dispose();
             _timers.Remove(entry);
             TimersPanel.Children.Remove(card);
+            SyncClockTimer();
             SaveState();
         };
 
         progressBg.SizeChanged += (_, _) => UpdateProgress(entry);
-        entry.Tick += () => Dispatcher.Invoke(() => OnEntryTick(entry));
-        entry.Completed += () => Dispatcher.Invoke(() => OnEntryCompleted(entry));
         UpdateCardState(entry);
         return card;
     }
 
-    private void OnEntryTick(TimerEntry entry)
+    private void SyncClockTimer()
     {
-        if (entry.TimeText != null) entry.TimeText.Text = FormatTime(entry.Remaining);
-        UpdateProgress(entry);
-
-        _ticksSinceSave++;
-        if (_ticksSinceSave >= 15)
+        var anyRunning = _timers.Any(t => !t.IsDisposed && t.IsRunning && !t.IsCompleted);
+        if (anyRunning)
         {
-            _ticksSinceSave = 0;
+            if (!_clockTimer.IsEnabled)
+            {
+                _lastPeriodicSaveUtc = DateTimeOffset.UtcNow;
+                _clockTimer.Start();
+            }
+        }
+        else if (_clockTimer.IsEnabled)
+        {
+            _clockTimer.Stop();
+        }
+    }
+
+    private void OnClockTick()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var anyCompleted = false;
+        var anyRunning = false;
+
+        foreach (var entry in _timers.ToArray())
+        {
+            if (entry.IsDisposed || !entry.IsRunning || entry.IsCompleted) continue;
+
+            var completedNow = entry.Advance(now);
+            OnEntryTick(entry);
+            if (completedNow)
+            {
+                anyCompleted = true;
+                OnEntryCompleted(entry);
+            }
+            else
+            {
+                anyRunning = true;
+            }
+        }
+
+        if (!anyRunning)
+        {
+            _clockTimer.Stop();
+        }
+
+        if (!anyCompleted && anyRunning && (now - _lastPeriodicSaveUtc).TotalSeconds >= 15)
+        {
+            _lastPeriodicSaveUtc = now;
             SaveState();
         }
     }
 
+    private void OnEntryTick(TimerEntry entry)
+    {
+        var wholeSeconds = (long)Math.Ceiling(Math.Max(0, entry.Remaining.TotalSeconds));
+        if (entry.TimeText != null && entry.LastDisplayedSecond != wholeSeconds)
+        {
+            entry.LastDisplayedSecond = wholeSeconds;
+            entry.TimeText.Text = FormatTime(TimeSpan.FromSeconds(wholeSeconds));
+        }
+        UpdateProgress(entry);
+    }
+
     private void OnEntryCompleted(TimerEntry entry)
     {
+        entry.LastDisplayedSecond = 0;
         if (entry.TimeText != null) entry.TimeText.Text = "00:00";
         if (entry.StatusText != null) { entry.StatusText.Text = "Time's up"; entry.StatusText.Foreground = (Brush)FindResource("SuccessBrush"); }
         if (entry.StartPauseButton != null) entry.StartPauseButton.Content = "Restart";
         UpdateProgress(entry);
+        _lastPeriodicSaveUtc = DateTimeOffset.UtcNow;
         SaveState();
         PlayChime();
         ShowToast(entry.Label);
@@ -536,7 +612,9 @@ public partial class MainWindow : Window
             if (entry.StatusText != null) { entry.StatusText.Text = "Paused"; entry.StatusText.Foreground = (Brush)FindResource("SubtleTextBrush"); }
             if (entry.StartPauseButton != null) entry.StartPauseButton.Content = "Start";
         }
-        if (entry.TimeText != null) entry.TimeText.Text = FormatTime(entry.Remaining);
+        var wholeSeconds = (long)Math.Ceiling(Math.Max(0, entry.Remaining.TotalSeconds));
+        entry.LastDisplayedSecond = wholeSeconds;
+        if (entry.TimeText != null) entry.TimeText.Text = FormatTime(TimeSpan.FromSeconds(wholeSeconds));
         UpdateProgress(entry);
     }
 
@@ -572,15 +650,27 @@ public partial class MainWindow : Window
     {
         try
         {
-            var path = Path.Combine(AppContext.BaseDirectory, "Assets", "chime.wav");
-            if (File.Exists(path))
+            if (!_chimeLoadAttempted)
             {
-                var player = new SoundPlayer(path);
-                player.Play();
+                _chimeLoadAttempted = true;
+                var path = Path.Combine(AppContext.BaseDirectory, "Assets", "chime.wav");
+                if (File.Exists(path))
+                {
+                    _chimePlayer = new SoundPlayer(path);
+                    _chimePlayer.Load();
+                }
+            }
+            if (_chimePlayer != null)
+            {
+                _chimePlayer.Play();
                 return;
             }
         }
-        catch { }
+        catch
+        {
+            _chimePlayer?.Dispose();
+            _chimePlayer = null;
+        }
         try { SystemSounds.Exclamation.Play(); } catch { }
     }
 
@@ -663,13 +753,14 @@ public partial class MainWindow : Window
 
 public sealed class TimerEntry : IDisposable
 {
-    private readonly DispatcherTimer _timer;
+    private DateTimeOffset? _endTimeUtc;
     public TimeSpan Duration { get; }
     public TimeSpan Remaining { get; private set; }
     public string Label { get; }
     public bool IsRunning { get; private set; }
     public bool IsCompleted { get; private set; }
     public bool IsDisposed { get; private set; }
+    public long LastDisplayedSecond { get; set; } = -1;
 
     public Border? Card { get; set; }
     public TextBlock? TimeText { get; set; }
@@ -677,9 +768,6 @@ public sealed class TimerEntry : IDisposable
     public Border? ProgressFg { get; set; }
     public Border? ProgressBg { get; set; }
     public Button? StartPauseButton { get; set; }
-
-    public event Action? Tick;
-    public event Action? Completed;
 
     public TimerEntry(TimeSpan duration, string label, TimeSpan? remaining = null, bool isCompleted = false)
     {
@@ -689,51 +777,59 @@ public sealed class TimerEntry : IDisposable
         if (Remaining > duration) Remaining = duration;
         Label = label;
         IsCompleted = isCompleted;
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _timer.Tick += (_, _) => OnTick();
     }
 
-    private void OnTick()
+    /// <summary>
+    /// Updates remaining time against wall-clock UTC time to prevent drift.
+    /// Returns true if the timer transitioned to completed during this call.
+    /// </summary>
+    public bool Advance(DateTimeOffset nowUtc)
     {
-        if (!IsRunning || IsCompleted) return;
-        Remaining -= TimeSpan.FromSeconds(1);
-        if (Remaining <= TimeSpan.Zero)
+        if (!IsRunning || IsCompleted || _endTimeUtc == null) return false;
+        var left = _endTimeUtc.Value - nowUtc;
+        if (left <= TimeSpan.Zero)
         {
             Remaining = TimeSpan.Zero;
             IsCompleted = true;
             IsRunning = false;
-            _timer.Stop();
-            Tick?.Invoke();
-            Completed?.Invoke();
-            return;
+            _endTimeUtc = null;
+            return true;
         }
-        Tick?.Invoke();
+        Remaining = left;
+        return false;
     }
 
     public void Start()
     {
         if (IsCompleted) return;
         IsRunning = true;
-        _timer.Start();
+        _endTimeUtc = DateTimeOffset.UtcNow + Remaining;
     }
 
     public void Pause()
     {
+        if (IsRunning && _endTimeUtc != null)
+        {
+            var left = _endTimeUtc.Value - DateTimeOffset.UtcNow;
+            Remaining = left > TimeSpan.Zero ? left : TimeSpan.Zero;
+        }
         IsRunning = false;
-        _timer.Stop();
+        _endTimeUtc = null;
     }
 
     public void Reset()
     {
         IsRunning = false;
         IsCompleted = false;
+        _endTimeUtc = null;
         Remaining = Duration;
-        _timer.Stop();
+        LastDisplayedSecond = -1;
     }
 
     public void Dispose()
     {
         IsDisposed = true;
-        _timer.Stop();
+        IsRunning = false;
+        _endTimeUtc = null;
     }
 }
