@@ -52,7 +52,7 @@ public partial class MainWindow : Window
     {
         if (sender is Button b && b.Tag is string tag)
         {
-            _baseTheme = tag;
+            _baseTheme = tag == "Black" ? "Black" : "White";
             ApplyAppearance();
             SaveState();
         }
@@ -60,7 +60,7 @@ public partial class MainWindow : Window
 
     private void Accent_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button b && b.Tag is string tag)
+        if (sender is Button b && b.Tag is string tag && SettingsService.ValidAccents.Contains(tag))
         {
             _accent = tag;
             ApplyAppearance();
@@ -113,13 +113,17 @@ public partial class MainWindow : Window
         _suppressSizeSave = true;
         if (_widgetMode)
         {
-            if (_settings.WidgetWidth >= MinWidth) Width = _settings.WidgetWidth;
-            if (_settings.WidgetHeight >= MinHeight) Height = _settings.WidgetHeight;
+            if (double.IsFinite(_settings.WidgetWidth) && _settings.WidgetWidth >= MinWidth)
+                Width = Math.Min(_settings.WidgetWidth, SettingsService.MaxWindowDimension);
+            if (double.IsFinite(_settings.WidgetHeight) && _settings.WidgetHeight >= MinHeight)
+                Height = Math.Min(_settings.WidgetHeight, SettingsService.MaxWindowDimension);
         }
         else
         {
-            if (_settings.FullWidth >= MinWidth) Width = _settings.FullWidth;
-            if (_settings.FullHeight >= MinHeight) Height = _settings.FullHeight;
+            if (double.IsFinite(_settings.FullWidth) && _settings.FullWidth >= MinWidth)
+                Width = Math.Min(_settings.FullWidth, SettingsService.MaxWindowDimension);
+            if (double.IsFinite(_settings.FullHeight) && _settings.FullHeight >= MinHeight)
+                Height = Math.Min(_settings.FullHeight, SettingsService.MaxWindowDimension);
         }
         _suppressSizeSave = false;
     }
@@ -169,9 +173,20 @@ public partial class MainWindow : Window
 
     private void QuickAdd_Click(object sender, RoutedEventArgs e)
     {
-        if (!int.TryParse(QuickMinutesBox.Text, out var minutes) || minutes <= 0) return;
-        GetQuickSeconds().Add(minutes * 60);
-        GetQuickSeconds().Sort();
+        if (!int.TryParse(QuickMinutesBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes)
+            || minutes < 1 || minutes > SettingsService.MaxQuickMinutes)
+        {
+            MessageBox.Show(this, $"Please enter a value between 1 and {SettingsService.MaxQuickMinutes} minutes.", "Aura Timer", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var list = GetQuickSeconds();
+        if (list.Count >= SettingsService.MaxQuickStarts)
+        {
+            MessageBox.Show(this, $"You can save up to {SettingsService.MaxQuickStarts} quick-start times.", "Aura Timer", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        list.Add(minutes * 60);
+        list.Sort();
         RenderQuickChips();
         SaveState();
     }
@@ -232,10 +247,17 @@ public partial class MainWindow : Window
         if (_settings.Timers == null) return;
         foreach (var saved in _settings.Timers)
         {
-            if (saved.DurationSeconds < 1) continue;
+            if (!double.IsFinite(saved.DurationSeconds) || saved.DurationSeconds < 1 || saved.DurationSeconds > SettingsService.MaxTimerSeconds)
+                continue;
+            if (_timers.Count >= SettingsService.MaxTimers) break;
             var duration = TimeSpan.FromSeconds(saved.DurationSeconds);
-            var remaining = TimeSpan.FromSeconds(Math.Clamp(saved.RemainingSeconds, 0, saved.DurationSeconds));
-            var entry = new TimerEntry(duration, string.IsNullOrWhiteSpace(saved.Label) ? FormatDuration(duration) : saved.Label, remaining, saved.IsCompleted);
+            var safeRemaining = double.IsFinite(saved.RemainingSeconds)
+                ? Math.Clamp(saved.RemainingSeconds, 0, saved.DurationSeconds)
+                : saved.DurationSeconds;
+            var remaining = TimeSpan.FromSeconds(safeRemaining);
+            var label = SettingsService.SanitizeLabel(saved.Label);
+            if (string.IsNullOrEmpty(label)) label = FormatDuration(duration);
+            var entry = new TimerEntry(duration, label, remaining, saved.IsCompleted);
             _timers.Add(entry);
             var card = CreateCard(entry);
             entry.Card = card;
@@ -250,14 +272,15 @@ public partial class MainWindow : Window
 
     private static void SetBrush(string key, string color)
     {
+        var parsed = ColorConverter.ConvertFromString(color) is Color c ? c : Colors.Transparent;
         if (Application.Current.Resources[key] is SolidColorBrush b)
         {
-            if (b.IsFrozen) Application.Current.Resources[key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
-            else b.Color = (Color)ColorConverter.ConvertFromString(color);
+            if (b.IsFrozen) Application.Current.Resources[key] = new SolidColorBrush(parsed);
+            else if (b.Color != parsed) b.Color = parsed;
         }
         else
         {
-            Application.Current.Resources[key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+            Application.Current.Resources[key] = new SolidColorBrush(parsed);
         }
     }
 
@@ -347,16 +370,23 @@ public partial class MainWindow : Window
 
     private void AddCustom_Click(object sender, RoutedEventArgs e)
     {
-        int h = ParseInt(HoursBox.Text);
-        int m = ParseInt(MinutesBox.Text);
-        int s = ParseInt(SecondsBox.Text);
-        var ts = new TimeSpan(h, m, s);
-        if (ts.TotalSeconds < 1)
+        long h = ParseInt(HoursBox.Text);
+        long m = ParseInt(MinutesBox.Text);
+        long s = ParseInt(SecondsBox.Text);
+        double totalSeconds = h * 3600d + m * 60d + s;
+        if (!double.IsFinite(totalSeconds) || totalSeconds < 1)
         {
             MessageBox.Show(this, "Please enter a duration greater than 0.", "Aura Timer", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        var label = string.IsNullOrWhiteSpace(LabelBox.Text) ? FormatDuration(ts) : LabelBox.Text.Trim();
+        if (totalSeconds > SettingsService.MaxTimerSeconds)
+        {
+            MessageBox.Show(this, "Please enter a duration under 1000 hours.", "Aura Timer", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var ts = TimeSpan.FromSeconds(totalSeconds);
+        var sanitized = SettingsService.SanitizeLabel(LabelBox.Text);
+        var label = string.IsNullOrEmpty(sanitized) ? FormatDuration(ts) : sanitized;
         AddTimer(ts, label);
         LabelBox.Text = string.Empty;
     }
@@ -365,7 +395,14 @@ public partial class MainWindow : Window
 
     private void AddTimer(TimeSpan duration, string label)
     {
-        var entry = new TimerEntry(duration, label);
+        if (_timers.Count >= SettingsService.MaxTimers)
+        {
+            MessageBox.Show(this, $"You can keep up to {SettingsService.MaxTimers} timers at once.", "Aura Timer", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var safeLabel = SettingsService.SanitizeLabel(label);
+        if (string.IsNullOrEmpty(safeLabel)) safeLabel = FormatDuration(duration);
+        var entry = new TimerEntry(duration, safeLabel);
         _timers.Add(entry);
         var card = CreateCard(entry);
         entry.Card = card;

@@ -76,22 +76,22 @@
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
                         <StackPanel Margin="0,0,8,0">
                             <TextBlock Text="Hours" Foreground="{DynamicResource SubtleTextBrush}" FontSize="11"/>
-                            <TextBox x:Name="HoursBox" Width="54" Text="0" Padding="8" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrushColor}"/>
+                            <TextBox x:Name="HoursBox" Width="54" Text="0" MaxLength="3" Padding="8" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrushColor}"/>
                         </StackPanel>
                         <StackPanel Margin="0,0,8,0">
                             <TextBlock Text="Minutes" Foreground="{DynamicResource SubtleTextBrush}" FontSize="11"/>
-                            <TextBox x:Name="MinutesBox" Width="64" Text="5" Padding="8" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrushColor}"/>
+                            <TextBox x:Name="MinutesBox" Width="64" Text="5" MaxLength="4" Padding="8" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrushColor}"/>
                         </StackPanel>
                         <StackPanel>
                             <TextBlock Text="Seconds" Foreground="{DynamicResource SubtleTextBrush}" FontSize="11"/>
-                            <TextBox x:Name="SecondsBox" Width="64" Text="0" Padding="8" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrushColor}"/>
+                            <TextBox x:Name="SecondsBox" Width="64" Text="0" MaxLength="4" Padding="8" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrushColor}"/>
                         </StackPanel>
                     </StackPanel>
                     <Button Style="{DynamicResource PrimaryButton}" Content="Add timer" Click="AddCustom_Click" Margin="12,14,0,0" DockPanel.Dock="Right"/>
                 </DockPanel>
                 <DockPanel Margin="0,8,0,0">
                     <TextBlock Text="Label (optional)" Foreground="{DynamicResource SubtleTextBrush}" FontSize="11" DockPanel.Dock="Top"/>
-                    <TextBox x:Name="LabelBox" Padding="8" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrushColor}" />
+                    <TextBox x:Name="LabelBox" MaxLength="120" Padding="8" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrushColor}" />
                 </DockPanel>
             </StackPanel>
         </Border>
@@ -105,7 +105,7 @@
                 <WrapPanel x:Name="QuickChipsPanel" Margin="0,10,0,0"/>
                 <StackPanel x:Name="QuickEditPanel" Orientation="Horizontal" Margin="0,6,0,0" Visibility="Collapsed">
                     <TextBlock Text="Add (minutes)" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" FontSize="11" Margin="0,0,8,0"/>
-                    <TextBox x:Name="QuickMinutesBox" Width="56" Text="5" Padding="6" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrushColor}"/>
+                    <TextBox x:Name="QuickMinutesBox" Width="56" Text="5" MaxLength="4" Padding="6" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrushColor}"/>
                     <Button Style="{DynamicResource PrimaryButton}" Content="Add" Click="QuickAdd_Click" Margin="8,0,8,0"/>
                     <Button Style="{DynamicResource GhostButton}" Content="Reset" Click="QuickReset_Click"/>
                 </StackPanel>
