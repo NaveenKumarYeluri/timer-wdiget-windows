@@ -4,6 +4,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Media;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -34,6 +36,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+
+        if (VersionButton != null) VersionButton.Content = $"v{GetAppVersion()}";
 
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _clockTimer.Tick += (_, _) => OnClockTick();
@@ -76,6 +80,25 @@ public partial class MainWindow : Window
             _chimePlayer = null;
         };
         SizeChanged += (_, _) => SaveWindowSize();
+    }
+
+    private static string GetAppVersion()
+    {
+        var assembly = Assembly.GetExecutingAssembly();
+        var info = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(info))
+        {
+            var plusIndex = info.IndexOf('+');
+            return plusIndex >= 0 ? info[..plusIndex] : info;
+        }
+        return assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    }
+
+    private void Version_Click(object sender, RoutedEventArgs e)
+    {
+        var version = GetAppVersion();
+        var message = $"Version: {version}\nRuntime: {RuntimeInformation.FrameworkDescription}\nOS: {RuntimeInformation.OSDescription}";
+        MessageBox.Show(this, message, "About Aura Timer", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void BaseTheme_Click(object sender, RoutedEventArgs e)
