@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
@@ -69,6 +71,7 @@ jobs:
         run: |
           Compress-Archive -Path artifacts/AuraTimer-win-x64-framework-dependent/* -DestinationPath artifacts/AuraTimer-win-x64-framework-dependent.zip -Force
           Compress-Archive -Path artifacts/AuraTimer-win-x64-self-contained/* -DestinationPath artifacts/AuraTimer-win-x64-self-contained.zip -Force
+          Get-FileHash artifacts/*.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" } | Set-Content -Path artifacts/SHA256SUMS.txt -Encoding ascii
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
@@ -77,3 +80,4 @@ jobs:
           files: |
             artifacts/AuraTimer-win-x64-framework-dependent.zip
             artifacts/AuraTimer-win-x64-self-contained.zip
+            artifacts/SHA256SUMS.txt
