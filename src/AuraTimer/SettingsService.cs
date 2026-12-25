@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 
 namespace AuraTimer;
@@ -9,6 +10,7 @@ namespace AuraTimer;
 public static class SettingsService
 {
     public const int MaxSettingsFileBytes = 1024 * 1024; // 1 MB
+    public const int MaxChimeFileBytes = 5 * 1024 * 1024; // 5 MB
     public const int MaxTimers = 50;
     public const int MaxQuickStarts = 20;
     public const int MaxLabelLength = 120;
@@ -33,19 +35,39 @@ public static class SettingsService
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true
+        AllowTrailingCommas = true,
+        MaxDepth = 8
     };
 
     public static AppSettings Load()
     {
         try
         {
-            if (!File.Exists(FilePath)) return new AppSettings();
-            var info = new FileInfo(FilePath);
-            if (info.Length > MaxSettingsFileBytes) return new AppSettings();
+            if (IsReparsePoint(Folder) || IsReparsePoint(FilePath))
+                return new AppSettings();
 
-            var json = File.ReadAllText(FilePath);
-            var settings = JsonSerializer.Deserialize<AppSettings>(json, Options);
+            using var stream = new FileStream(
+                FilePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read);
+
+            // Read bounded bytes directly from the open stream to avoid TOCTOU races.
+            var buffer = new byte[MaxSettingsFileBytes + 1];
+            var totalRead = 0;
+            while (totalRead < buffer.Length)
+            {
+                var read = stream.Read(buffer, totalRead, buffer.Length - totalRead);
+                if (read == 0) break;
+                totalRead += read;
+            }
+
+            if (totalRead == 0 || totalRead > MaxSettingsFileBytes)
+                return new AppSettings();
+
+            var settings = JsonSerializer.Deserialize<AppSettings>(
+                buffer.AsSpan(0, totalRead),
+                Options);
             return Sanitize(settings ?? new AppSettings());
         }
         catch
@@ -60,9 +82,26 @@ public static class SettingsService
         try
         {
             Directory.CreateDirectory(Folder);
-            var json = JsonSerializer.Serialize(Sanitize(settings), Options);
+            if (IsReparsePoint(Folder) || IsReparsePoint(FilePath))
+                return;
+
+            var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(Sanitize(settings), Options);
+            if (jsonBytes.Length > MaxSettingsFileBytes)
+                return;
+
             tempPath = Path.Combine(Folder, $"settings.{Guid.NewGuid():N}.tmp");
-            File.WriteAllText(tempPath, json);
+            using (var stream = new FileStream(
+                tempPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 4096,
+                options: FileOptions.WriteThrough))
+            {
+                stream.Write(jsonBytes);
+                stream.Flush(flushToDisk: true);
+            }
+
             File.Move(tempPath, FilePath, overwrite: true);
         }
         catch
@@ -75,12 +114,36 @@ public static class SettingsService
         }
     }
 
+    public static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            if (!File.Exists(path) && !Directory.Exists(path)) return false;
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
     public static string SanitizeLabel(string? label)
     {
         if (string.IsNullOrWhiteSpace(label)) return string.Empty;
-        var trimmed = label.Trim();
-        return trimmed.Length > MaxLabelLength ? trimmed[..MaxLabelLength] : trimmed;
+        var sb = new StringBuilder(Math.Min(label.Length, MaxLabelLength));
+        foreach (var ch in label.Trim())
+        {
+            if (sb.Length >= MaxLabelLength) break;
+            if (char.IsControl(ch) || IsBidiControl(ch)) continue;
+            sb.Append(ch);
+        }
+        return sb.ToString().Trim();
     }
+
+    private static bool IsBidiControl(char ch) =>
+        ch is '\u200E' or '\u200F'
+            or (>= '\u202A' and <= '\u202E')
+            or (>= '\u2066' and <= '\u2069');
 
     public static AppSettings Sanitize(AppSettings settings)
     {
@@ -106,21 +169,26 @@ public static class SettingsService
         settings.Timers = settings.Timers?
             .Where(t => t != null && double.IsFinite(t.DurationSeconds) && t.DurationSeconds >= 1 && t.DurationSeconds <= MaxTimerSeconds)
             .Take(MaxTimers)
-            .Select(t => new SavedTimer
+            .Select(t =>
             {
-                DurationSeconds = t.DurationSeconds,
-                RemainingSeconds = double.IsFinite(t.RemainingSeconds)
+                var remaining = double.IsFinite(t.RemainingSeconds)
                     ? Math.Clamp(t.RemainingSeconds, 0, t.DurationSeconds)
-                    : t.DurationSeconds,
-                Label = SanitizeLabel(t.Label),
-                IsCompleted = t.IsCompleted,
-                WasRunning = t.WasRunning
+                    : t.DurationSeconds;
+                var isCompleted = t.IsCompleted || remaining <= 0;
+                return new SavedTimer
+                {
+                    DurationSeconds = t.DurationSeconds,
+                    RemainingSeconds = isCompleted ? 0 : remaining,
+                    Label = SanitizeLabel(t.Label),
+                    IsCompleted = isCompleted,
+                    WasRunning = !isCompleted && t.WasRunning
+                };
             })
             .ToList() ?? new List<SavedTimer>();
 
         return settings;
     }
 
-    private static double SanitizeDimension(double value, double fallback, double min, double max) =>
+    public static double SanitizeDimension(double value, double fallback, double min, double max) =>
         double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
 }

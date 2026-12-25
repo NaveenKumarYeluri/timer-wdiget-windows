@@ -14,7 +14,10 @@ namespace AuraTimer;
 
 public partial class MainWindow : Window
 {
+    private const int MaxOpenAlerts = 5;
+
     private readonly List<TimerEntry> _timers = new();
+    private readonly List<Window> _openAlerts = new();
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _saveDebounceTimer;
     private SoundPlayer? _chimePlayer;
@@ -64,6 +67,11 @@ public partial class MainWindow : Window
             _clockTimer.Stop();
             _saveDebounceTimer.Stop();
             SaveState();
+            foreach (var alert in _openAlerts.ToArray())
+            {
+                try { alert.Close(); } catch { }
+            }
+            _openAlerts.Clear();
             _chimePlayer?.Dispose();
             _chimePlayer = null;
         };
@@ -115,17 +123,17 @@ public partial class MainWindow : Window
         _suppressSizeSave = true;
         if (widget)
         {
-            _settings.FullWidth = Width;
-            _settings.FullHeight = Height;
-            Width = _settings.WidgetWidth;
-            Height = _settings.WidgetHeight;
+            _settings.FullWidth = SettingsService.SanitizeDimension(Width, _settings.FullWidth, MinWidth, SettingsService.MaxWindowDimension);
+            _settings.FullHeight = SettingsService.SanitizeDimension(Height, _settings.FullHeight, MinHeight, SettingsService.MaxWindowDimension);
+            Width = SettingsService.SanitizeDimension(_settings.WidgetWidth, 380, MinWidth, SettingsService.MaxWindowDimension);
+            Height = SettingsService.SanitizeDimension(_settings.WidgetHeight, 640, MinHeight, SettingsService.MaxWindowDimension);
         }
         else
         {
-            _settings.WidgetWidth = Width;
-            _settings.WidgetHeight = Height;
-            Width = _settings.FullWidth;
-            Height = _settings.FullHeight;
+            _settings.WidgetWidth = SettingsService.SanitizeDimension(Width, _settings.WidgetWidth, MinWidth, SettingsService.MaxWindowDimension);
+            _settings.WidgetHeight = SettingsService.SanitizeDimension(Height, _settings.WidgetHeight, MinHeight, SettingsService.MaxWindowDimension);
+            Width = SettingsService.SanitizeDimension(_settings.FullWidth, 460, MinWidth, SettingsService.MaxWindowDimension);
+            Height = SettingsService.SanitizeDimension(_settings.FullHeight, 720, MinHeight, SettingsService.MaxWindowDimension);
         }
         _suppressSizeSave = false;
     }
@@ -385,7 +393,9 @@ public partial class MainWindow : Window
 
     private void Preset_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button b && int.TryParse(b.Tag?.ToString(), out var minutes))
+        if (sender is Button b
+            && int.TryParse(b.Tag?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes)
+            && minutes >= 1 && minutes <= SettingsService.MaxQuickMinutes)
         {
             AddTimer(TimeSpan.FromMinutes(minutes), minutes == 60 ? "1 hour" : $"{minutes} min");
         }
@@ -654,10 +664,14 @@ public partial class MainWindow : Window
             {
                 _chimeLoadAttempted = true;
                 var path = Path.Combine(AppContext.BaseDirectory, "Assets", "chime.wav");
-                if (File.Exists(path))
+                if (File.Exists(path) && !SettingsService.IsReparsePoint(path))
                 {
-                    _chimePlayer = new SoundPlayer(path);
-                    _chimePlayer.Load();
+                    var info = new FileInfo(path);
+                    if (info.Length > 0 && info.Length <= SettingsService.MaxChimeFileBytes)
+                    {
+                        _chimePlayer = new SoundPlayer(path);
+                        _chimePlayer.Load();
+                    }
                 }
             }
             if (_chimePlayer != null)
@@ -690,7 +704,11 @@ public partial class MainWindow : Window
     {
         try
         {
-            var message = string.IsNullOrWhiteSpace(label) ? "Your countdown has finished." : $"{label} is done.";
+            // Prevent alert-window storms if many timers finish at once.
+            if (_openAlerts.Count >= MaxOpenAlerts) return;
+
+            var safeLabel = SettingsService.SanitizeLabel(label);
+            var message = string.IsNullOrWhiteSpace(safeLabel) ? "Your countdown has finished." : $"{safeLabel} is done.";
 
             var ok = new Button
             {
@@ -744,6 +762,8 @@ public partial class MainWindow : Window
             };
 
             ok.Click += (_, _) => win.Close();
+            win.Closed += (_, _) => _openAlerts.Remove(win);
+            _openAlerts.Add(win);
             win.Show();
             win.Activate();
         }
